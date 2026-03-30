@@ -52,7 +52,14 @@ export default function GradePage() {
       const small = await compressImage(dataUrl);
       compressed.push(small);
     }
-    setImages((prev) => [...prev, ...compressed]);
+    setImages((prev) => {
+      const all = [...prev, ...compressed];
+      if (all.length > 3) {
+        setError("免费版最多上传 3 张照片");
+        return all.slice(0, 3);
+      }
+      return all;
+    });
   }, []);
 
   const handleDrop = useCallback((e: React.DragEvent) => {

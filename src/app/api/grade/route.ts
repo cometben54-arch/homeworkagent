@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { gradeHomework } from "@/lib/ai";
 import type { GradeRequest } from "@/lib/constants";
 
-// 图片识别 + 批改需要较长时间
-export const maxDuration = 120;
+// Edge Runtime：Vercel Hobby 免费版无时间限制
+export const runtime = "edge";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,9 +16,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (body.images.length > 10) {
+    if (body.images.length > 3) {
       return NextResponse.json(
-        { error: "最多上传 10 张照片" },
+        { error: "免费版最多上传 3 张照片，请减少图片数量" },
         { status: 400 }
       );
     }

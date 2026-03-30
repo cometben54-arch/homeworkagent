@@ -4,8 +4,8 @@ import type { GenerateResponse, GradingResult } from "@/lib/constants";
 import chromium from "@sparticuz/chromium";
 import puppeteer from "puppeteer-core";
 
-// Vercel Serverless Function 最大执行时间（秒）
-export const maxDuration = 60;
+// Vercel Hobby 免费版最大 10 秒
+export const maxDuration = 10;
 
 export async function POST(req: NextRequest) {
   try {

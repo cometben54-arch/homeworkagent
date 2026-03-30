@@ -49,7 +49,7 @@ export default function GeneratePage() {
   const [keyDifficulties, setKeyDifficulties] = useState("");
   const [difficulty, setDifficulty] = useState("medium");
   const [questionTypes, setQuestionTypes] = useState<string[]>(["choice"]);
-  const [questionCount, setQuestionCount] = useState(10);
+  const [questionCount, setQuestionCount] = useState(5);
 
   // Result
   const [result, setResult] = useState<GenerateResponse | null>(null);

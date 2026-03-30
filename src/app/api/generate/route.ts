@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateQuestions } from "@/lib/ai";
 import type { GenerateRequest } from "@/lib/constants";
 
-// AI 出题需要较长时间
-export const maxDuration = 60;
+// Edge Runtime：Vercel Hobby 免费版无时间限制
+export const runtime = "edge";
 
 export async function POST(req: NextRequest) {
   try {

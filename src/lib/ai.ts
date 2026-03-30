@@ -7,7 +7,6 @@ interface AIConfig {
 }
 
 function getAIConfig(): AIConfig {
-  // Priority: OpenRouter > Anthropic > DashScope
   if (process.env.OPENROUTER_API_KEY) {
     return {
       apiKey: process.env.OPENROUTER_API_KEY,
@@ -49,62 +48,22 @@ const DIFFICULTY_LABELS: Record<string, string> = {
   mixed: "混合",
 };
 
-export async function generateQuestions(req: GenerateRequest): Promise<GenerateResponse> {
+/**
+ * 统一的 AI 调用（OpenAI 兼容格式），支持 Edge Runtime
+ */
+async function callAI(
+  messages: { role: string; content: string | unknown[] }[],
+  maxTokens = 4096
+): Promise<string> {
   const config = getAIConfig();
-
-  const questionTypeStr = req.questionTypes
-    .map((t) => QUESTION_TYPE_LABELS[t] || t)
-    .join("、");
-
-  const prompt = `你是一名资深的中国${req.examType}命题教师，熟悉${req.province}${req.city ? req.city + "市" : ""}的考试大纲和命题风格。
-
-请根据以下要求生成${req.questionCount}道${req.examType}${QUESTION_TYPE_LABELS[req.questionTypes[0]] || ""}练习题：
-
-【科目】${req.subject}
-【考试类型】${req.examType}
-【地区】${req.province}${req.city ? " " + req.city : ""}
-【知识点】${req.knowledgePoints}
-【教学进度】${req.teachingProgress}
-【重难点】${req.keyDifficulties}
-【难度】${DIFFICULTY_LABELS[req.difficulty] || req.difficulty}
-【题型要求】${questionTypeStr}
-【题目数量】${req.questionCount}道
-
-要求：
-1. 题目必须符合${req.province}地区${req.examType}的考纲要求和命题风格
-2. 难度为"${DIFFICULTY_LABELS[req.difficulty]}"级别
-3. 每道题必须包含详细的解题过程和答案解析
-4. 选择题必须有A/B/C/D四个选项
-5. 知识点覆盖要全面，不要重复
-6. 题目表述清晰准确，符合考试规范
-
-请以JSON格式返回，格式如下：
-{
-  "title": "试卷标题（包含科目和知识点信息）",
-  "subtitle": "适用信息（包含地区、年级等）",
-  "questions": [
-    {
-      "id": 1,
-      "type": "choice|fill|short_answer|calculation|essay|reading|experiment",
-      "typeLabel": "选择题|填空题|...",
-      "question": "题目内容",
-      "options": ["A. 选项1", "B. 选项2", "C. 选项3", "D. 选项4"],
-      "answer": "正确答案",
-      "explanation": "详细解析过程",
-      "difficulty": "easy|medium|hard",
-      "knowledgePoint": "对应知识点"
-    }
-  ]
-}
-
-只返回JSON，不要有其他内容。`;
-
   const isAnthropic = config.baseUrl.includes("anthropic.com") && !config.baseUrl.includes("openrouter");
 
-  let body: string;
+  let fetchUrl: string;
   let headers: Record<string, string>;
+  let body: string;
 
   if (isAnthropic) {
+    fetchUrl = `${config.baseUrl}/messages`;
     headers = {
       "Content-Type": "application/json",
       "x-api-key": config.apiKey,
@@ -112,26 +71,24 @@ export async function generateQuestions(req: GenerateRequest): Promise<GenerateR
     };
     body = JSON.stringify({
       model: config.model,
-      max_tokens: 8000,
-      messages: [{ role: "user", content: prompt }],
+      max_tokens: maxTokens,
+      messages,
     });
   } else {
+    fetchUrl = `${config.baseUrl}/chat/completions`;
     headers = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${config.apiKey}`,
     };
     body = JSON.stringify({
       model: config.model,
-      max_tokens: 8000,
-      messages: [{ role: "user", content: prompt }],
+      max_tokens: maxTokens,
+      messages,
       temperature: 0.7,
     });
   }
 
-  const response = await fetch(
-    isAnthropic ? `${config.baseUrl}/messages` : `${config.baseUrl}/chat/completions`,
-    { method: "POST", headers, body }
-  );
+  const response = await fetch(fetchUrl, { method: "POST", headers, body });
 
   if (!response.ok) {
     const errorText = await response.text();
@@ -140,21 +97,53 @@ export async function generateQuestions(req: GenerateRequest): Promise<GenerateR
 
   const data = await response.json();
 
-  let content: string;
   if (isAnthropic) {
-    content = data.content[0].text;
-  } else {
-    content = data.choices[0].message.content;
+    return data.content[0].text;
   }
+  return data.choices[0].message.content;
+}
 
-  // Extract JSON from the response
-  const jsonMatch = content.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) {
+function extractJSON(text: string): string {
+  const match = text.match(/\{[\s\S]*\}/);
+  if (!match) {
     throw new Error("AI 返回的内容中未找到有效的 JSON 数据");
   }
+  return match[0];
+}
 
-  const result: GenerateResponse = JSON.parse(jsonMatch[0]);
-  return result;
+export async function generateQuestions(req: GenerateRequest): Promise<GenerateResponse> {
+  const questionTypeStr = req.questionTypes
+    .map((t) => QUESTION_TYPE_LABELS[t] || t)
+    .join("、");
+
+  const prompt = `你是一名资深的中国${req.examType}命题教师，熟悉${req.province}${req.city ? req.city + "市" : ""}的考试大纲和命题风格。
+
+请根据以下要求生成${req.questionCount}道练习题：
+
+【科目】${req.subject}
+【考试类型】${req.examType}
+【地区】${req.province}${req.city ? " " + req.city : ""}
+【知识点】${req.knowledgePoints}
+${req.teachingProgress ? `【教学进度】${req.teachingProgress}` : ""}
+${req.keyDifficulties ? `【重难点】${req.keyDifficulties}` : ""}
+【难度】${DIFFICULTY_LABELS[req.difficulty] || req.difficulty}
+【题型要求】${questionTypeStr}
+【题目数量】${req.questionCount}道
+
+要求：
+1. 符合${req.province}地区${req.examType}考纲要求和命题风格
+2. 难度为"${DIFFICULTY_LABELS[req.difficulty]}"级别
+3. 每道题包含答案和简要解析
+4. 选择题必须有A/B/C/D四个选项
+5. 知识点覆盖全面，不重复
+
+返回JSON，格式：
+{"title":"试卷标题","subtitle":"适用信息","questions":[{"id":1,"type":"choice","typeLabel":"选择题","question":"题目","options":["A. ..","B. ..","C. ..","D. .."],"answer":"答案","explanation":"解析","difficulty":"easy","knowledgePoint":"知识点"}]}
+
+只返回JSON。`;
+
+  const content = await callAI([{ role: "user", content: prompt }], 4096);
+  return JSON.parse(extractJSON(content));
 }
 
 export async function gradeHomework(
@@ -163,52 +152,23 @@ export async function gradeHomework(
   studentName?: string
 ): Promise<GradingResult> {
   const config = getAIConfig();
+  const isAnthropic = config.baseUrl.includes("anthropic.com") && !config.baseUrl.includes("openrouter");
 
-  const questionsText = questions
-    .map((q, i) => `第${i + 1}题 (${q.typeLabel}): ${q.question}\n正确答案: ${q.answer}`)
-    .join("\n\n");
+  const questionsText = questions.length > 0
+    ? questions.map((q, i) => `第${i + 1}题(${q.typeLabel}): ${q.question}\n答案: ${q.answer}`).join("\n")
+    : "（未提供标准答案，请根据图片内容自行判断正误）";
 
-  const prompt = `你是一名经验丰富的阅卷老师。请仔细查看学生的手写作业照片，对照以下标准答案进行批改。
+  const prompt = `你是阅卷老师。查看学生手写作业照片并批改。
 
 【标准答案】
 ${questionsText}
 
-请对每道题进行批改：
-1. 识别学生的手写答案
-2. 与标准答案对比
-3. 给出得分（每题10分满分）
-4. 给出针对性评语
+要求：识别手写答案，对比标准答案，每题10分打分，给出评语。
 
-最后请给出：
-- 总体评价
-- 薄弱知识点
-- 具体学习建议
+返回JSON：
+{"studentName":"${studentName || "学生"}","totalScore":85,"maxScore":${Math.max(questions.length, 1) * 10},"percentage":85,"details":[{"questionId":1,"score":10,"maxScore":10,"isCorrect":true,"studentAnswer":"学生答案","correctAnswer":"标准答案","feedback":"评语"}],"overallFeedback":"总体评价","studySuggestions":["建议"],"weakPoints":["薄弱点"]}
 
-请以JSON格式返回：
-{
-  "studentName": "${studentName || "学生"}",
-  "totalScore": 85,
-  "maxScore": ${questions.length * 10},
-  "percentage": 85,
-  "details": [
-    {
-      "questionId": 1,
-      "score": 10,
-      "maxScore": 10,
-      "isCorrect": true,
-      "studentAnswer": "学生写的答案",
-      "correctAnswer": "标准答案",
-      "feedback": "评语"
-    }
-  ],
-  "overallFeedback": "总体评价",
-  "studySuggestions": ["建议1", "建议2"],
-  "weakPoints": ["薄弱点1", "薄弱点2"]
-}
-
-只返回JSON，不要有其他内容。`;
-
-  const isAnthropic = config.baseUrl.includes("anthropic.com") && !config.baseUrl.includes("openrouter");
+只返回JSON。`;
 
   const imageContents = images.map((img) => {
     const mimeMatch = img.match(/^data:(image\/\w+);base64,/);
@@ -227,71 +187,13 @@ ${questionsText}
     };
   });
 
-  let body: string;
-  let headers: Record<string, string>;
+  const messages = [
+    {
+      role: "user",
+      content: [...imageContents, { type: "text", text: prompt }],
+    },
+  ];
 
-  if (isAnthropic) {
-    headers = {
-      "Content-Type": "application/json",
-      "x-api-key": config.apiKey,
-      "anthropic-version": "2023-06-01",
-    };
-    body = JSON.stringify({
-      model: config.model,
-      max_tokens: 8000,
-      messages: [
-        {
-          role: "user",
-          content: [
-            ...imageContents,
-            { type: "text", text: prompt },
-          ],
-        },
-      ],
-    });
-  } else {
-    headers = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${config.apiKey}`,
-    };
-    body = JSON.stringify({
-      model: config.model,
-      max_tokens: 8000,
-      messages: [
-        {
-          role: "user",
-          content: [
-            ...imageContents,
-            { type: "text", text: prompt },
-          ],
-        },
-      ],
-    });
-  }
-
-  const response = await fetch(
-    isAnthropic ? `${config.baseUrl}/messages` : `${config.baseUrl}/chat/completions`,
-    { method: "POST", headers, body }
-  );
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`AI API 请求失败 (${response.status}): ${errorText}`);
-  }
-
-  const data = await response.json();
-
-  let content: string;
-  if (isAnthropic) {
-    content = data.content[0].text;
-  } else {
-    content = data.choices[0].message.content;
-  }
-
-  const jsonMatch = content.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) {
-    throw new Error("AI 返回的内容中未找到有效的 JSON 数据");
-  }
-
-  return JSON.parse(jsonMatch[0]);
+  const content = await callAI(messages, 4096);
+  return JSON.parse(extractJSON(content));
 }
