@@ -1,0 +1,17 @@
+{
+  "framework": "nextjs",
+  "functions": {
+    "src/app/api/generate/route.ts": {
+      "memory": 1024,
+      "maxDuration": 60
+    },
+    "src/app/api/grade/route.ts": {
+      "memory": 1024,
+      "maxDuration": 120
+    },
+    "src/app/api/pdf/route.ts": {
+      "memory": 1024,
+      "maxDuration": 60
+    }
+  }
+}

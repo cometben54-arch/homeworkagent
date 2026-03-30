@@ -4,6 +4,7 @@ import { useState, useRef, useCallback } from "react";
 import Navbar from "@/components/Navbar";
 import StepIndicator from "@/components/StepIndicator";
 import type { GeneratedQuestion, GradingResult } from "@/lib/constants";
+import { compressImage } from "@/lib/compress";
 import {
   Upload,
   Camera,
@@ -35,23 +36,23 @@ export default function GradePage() {
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFiles = useCallback((files: FileList | null) => {
+  const handleFiles = useCallback(async (files: FileList | null) => {
     if (!files) return;
-    const newImages: string[] = [];
+    const imageFiles = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (imageFiles.length === 0) return;
 
-    Array.from(files).forEach((file) => {
-      if (!file.type.startsWith("image/")) return;
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          newImages.push(e.target.result as string);
-          if (newImages.length === files.length) {
-            setImages((prev) => [...prev, ...newImages]);
-          }
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    // 逐个读取并压缩图片（适配 Vercel 10MB body 限制）
+    const compressed: string[] = [];
+    for (const file of imageFiles) {
+      const dataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target?.result as string);
+        reader.readAsDataURL(file);
+      });
+      const small = await compressImage(dataUrl);
+      compressed.push(small);
+    }
+    setImages((prev) => [...prev, ...compressed]);
   }, []);
 
   const handleDrop = useCallback((e: React.DragEvent) => {

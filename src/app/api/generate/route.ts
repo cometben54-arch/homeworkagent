@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateQuestions } from "@/lib/ai";
 import type { GenerateRequest } from "@/lib/constants";
 
+// AI 出题需要较长时间
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   try {
     const body: GenerateRequest = await req.json();
 
-    // Validate required fields
     if (!body.examType || !body.subject || !body.province || !body.knowledgePoints) {
       return NextResponse.json(
         { error: "请填写所有必填项（考试类型、科目、省份、知识点）" },

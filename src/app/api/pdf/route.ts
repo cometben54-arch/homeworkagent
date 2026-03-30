@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateQuestionHTML, generateGradeReportHTML } from "@/lib/pdf";
 import type { GenerateResponse, GradingResult } from "@/lib/constants";
+import chromium from "@sparticuz/chromium";
+import puppeteer from "puppeteer-core";
+
+// Vercel Serverless Function 最大执行时间（秒）
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -9,10 +14,8 @@ export async function POST(req: NextRequest) {
     let html: string;
 
     if (body.gradeResult) {
-      // Generate grading report PDF
       html = generateGradeReportHTML(body.gradeResult as GradingResult);
     } else if (body.data) {
-      // Generate question PDF
       html = generateQuestionHTML(
         body.data as GenerateResponse,
         body.showAnswers === true
@@ -21,12 +24,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "无效的请求参数" }, { status: 400 });
     }
 
-    // Try to use Puppeteer for PDF generation
     try {
-      const puppeteer = await import("puppeteer");
-      const browser = await puppeteer.default.launch({
+      const executablePath = await chromium.executablePath();
+      const browser = await puppeteer.launch({
+        args: chromium.args,
+        defaultViewport: { width: 1200, height: 800 },
+        executablePath,
         headless: true,
-        args: ["--no-sandbox", "--disable-setuid-sandbox"],
       });
       const page = await browser.newPage();
       await page.setContent(html, { waitUntil: "networkidle0" });
@@ -43,22 +47,22 @@ export async function POST(req: NextRequest) {
           "Content-Disposition": "attachment; filename=homework.pdf",
         },
       });
-    } catch {
-      // Fallback: return HTML for browser printing
+    } catch (pdfErr) {
+      console.warn("Puppeteer PDF failed, falling back to HTML:", pdfErr);
+      // Fallback: 返回 HTML 让浏览器打印
       return new NextResponse(
         `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
 <title>打印预览</title>
+<style>@media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }</style>
 <script>window.onload = function() { window.print(); }</script>
 </head>
 <body>${html}</body>
 </html>`,
         {
-          headers: {
-            "Content-Type": "text/html; charset=utf-8",
-          },
+          headers: { "Content-Type": "text/html; charset=utf-8" },
         }
       );
     }
